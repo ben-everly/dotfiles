@@ -40,6 +40,45 @@ return {
 			return redraw(self, ...)
 		end
 
+		-- Gitsigns only attaches to revision buffers named in its own format;
+		-- under that name it shows the commit's changes vs its parent.
+		local jump = require("neogit.lib.jump")
+		local goto_file_in_commit_at = jump.goto_file_in_commit_at
+		function jump.goto_file_in_commit_at(commit, path, ...)
+			-- Deleted lines open the parent commit, whose signs would show an
+			-- unrelated earlier change.
+			-- Not current_oid(): it checks a saved window handle, which <C-w>T changes.
+			local view = require("neogit.buffers.commit_view").instance
+			local viewed = view
+				and view.buffer
+				and view.buffer.handle == vim.api.nvim_get_current_buf()
+				and view.commit_info.oid
+			goto_file_in_commit_at(commit, path, ...)
+			local old_name = vim.api.nvim_buf_get_name(0)
+			if commit ~= viewed or not old_name:find("^neogit://") then
+				return
+			end
+			local root = require("neogit.lib.git").repo.worktree_root
+			local gitdir = vim.trim(vim.fn.system({ "git", "-C", root, "rev-parse", "--absolute-git-dir" }))
+			if vim.v.shell_error ~= 0 then
+				return
+			end
+			local name = ("gitsigns://%s//%s:%s"):format(gitdir, commit, path)
+			-- Renaming leaves the old name behind as an unlisted buffer and makes it
+			-- the alternate file.
+			local alt = vim.fn.bufnr("#")
+			if pcall(vim.api.nvim_buf_set_name, 0, name) then
+				for _, b in ipairs(vim.api.nvim_list_bufs()) do
+					if vim.api.nvim_buf_get_name(b) == old_name then
+						vim.api.nvim_buf_delete(b, { force = true })
+					end
+				end
+				if vim.api.nvim_buf_is_valid(alt) then
+					vim.fn.setreg("#", alt)
+				end
+			end
+		end
+
 		vim.keymap.set("n", "<leader>gs", require("neogit").open, { desc = "Git: status" })
 	end,
 }
